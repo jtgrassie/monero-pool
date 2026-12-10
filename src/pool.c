@@ -3060,10 +3060,19 @@ clear:
 static void
 miner_on_login(json_object *message, client_t *client)
 {
+    /* A connection owns at most one account reference. Re-login would
+       increment worker_count again, while client_clear() can release only
+       the account currently stored in client->address. */
+    if (client->address[0])
+    {
+        send_validation_error(client, "Already logged in");
+        return;
+    }
+
     JSON_GET_OR_ERROR(params, message, json_type_object, client);
     JSON_GET_OR_ERROR(login, params, json_type_string, client);
     JSON_GET_OR_ERROR(pass, params, json_type_string, client);
-    client->mode = MODE_NORMAL;
+    uint32_t mode_value = MODE_NORMAL;
     json_object *mode = NULL;
     json_object *rig_id = NULL;
 
@@ -3082,7 +3091,7 @@ miner_on_login(json_object *message, client_t *client)
                             "pool disabled self-select");
                     return;
                 }
-                client->mode = MODE_SELF_SELECT;
+                mode_value = MODE_SELF_SELECT;
                 log_trace("Miner login for mode: self-select");
             }
         }
@@ -3148,13 +3157,15 @@ miner_on_login(json_object *message, client_t *client)
     }
 
     if ((client->is_nicehash || client->is_xnp)
-            && client->mode == MODE_SELF_SELECT)
+            && mode_value == MODE_SELF_SELECT)
     {
         send_validation_error(client,
                 "mode self-select not supported by xmr-node-proxy");
         return;
     }
 
+    /* Commit the requested mode only after the login parameters validate. */
+    client->mode = mode_value;
     strncpy(client->address, address, sizeof(client->address)-1);
     strncpy(client->worker_id, worker_id, sizeof(client->worker_id)-1);
 
