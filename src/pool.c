@@ -1403,8 +1403,14 @@ client_find_job(client_t *client, const char *job_id)
 static void
 miner_send_job(client_t *client, bool response)
 {
-    job_t *job = bstack_push(client->active_jobs, NULL);
     block_template_t *bt = bstack_top(bst);
+    if (client->mode != MODE_SELF_SELECT && !bt)
+    {
+        log_warn("Cannot send client a job: No block template");
+        return;
+    }
+
+    job_t *job = bstack_push(client->active_jobs, NULL);
     job->block_template = bt;
 
     if (client->mode == MODE_SELF_SELECT)
@@ -1418,13 +1424,6 @@ miner_send_job(client_t *client, bool response)
         log_trace("Miner job: %s", body);
         struct evbuffer *output = bufferevent_get_output(client->bev);
         evbuffer_add(output, body, strlen(body));
-        return;
-    }
-
-    /* Quick check we actually have a block template */
-    if (!bt)
-    {
-        log_warn("Cannot send client a job: No block template");
         return;
     }
 
@@ -3363,6 +3362,11 @@ miner_on_submit(json_object *message, client_t *client)
         bt = job->miner_template;
     else
         bt = job->block_template;
+    if (!bt || !bt->block_blob || !bt->block_blob_size)
+    {
+        send_validation_error(client, "Job has no block template");
+        return;
+    }
     unsigned char *block = calloc(bt->block_blob_size, sizeof(char));
     memcpy(block, bt->block_blob, bt->block_blob_size);
 
